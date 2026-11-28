@@ -1,16 +1,12 @@
-# Railway deployment — v0.5.0
+# Railway deployment — v0.9.0
 
-1. Push the repository contents to GitHub.
-2. Deploy the repository as a Railway service.
-3. Attach a Railway PostgreSQL service and expose its `DATABASE_URL` reference to the app service.
-4. Set `NODE_ENV=production`, `OWNER_NAME`, `OWNER_EMAIL`, `OWNER_PASSWORD` (12+ characters), and the AI gateway variables `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` in Railway Variables.
-5. Railway uses `npm start`; the server listens on the injected `PORT` value.
-6. Generate a public domain for the app's listening port. Verify `/health` reports `status: ok` and `database: postgresql`.
+1. Push repository contents to GitHub.
+2. Deploy through the existing Railway service.
+3. Attach Railway PostgreSQL and expose `DATABASE_URL` to the app.
+4. Preserve owner and AI variables: `OWNER_EMAIL`, `OWNER_PASSWORD`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`.
+5. Railway runs `npm start`; the server listens on injected `PORT`.
+6. Run one application replica in this release because the background worker is process-local.
+7. Verify `/health`, then sign in and run a small task. The task should move from queued to running and then completed/awaiting approval/failed.
+8. Export a backup before testing restore. Restore requires the typed phrase `RESTORE AL HAITHAM AI OFFICE` unless the configured office name differs.
 
-Never commit `.env`, passwords, API keys, or database snapshots. Existing owner accounts are not reset by changing `OWNER_PASSWORD` after their first creation. The current persistence model is a single JSONB state row; plan backups before production data migration.
-
-
-## New in 0.5.0
-The owner dashboard now includes a text document library, executive Markdown report export, and a sanitized JSON backup download. The backup omits session tokens and password hashes/salts. It is a manual export, not an automated backup schedule.
-
-After deployment, verify `/health`, sign in, open Documents, create a short test document, and download a report and backup. Configure AI gateway variables separately before testing CEO/employee model calls.
+Never commit `.env`, API keys, passwords, or database snapshots. Keep Railway PostgreSQL backups enabled; the application JSON export is a manual recovery artifact, not a substitute for provider-level backups.
