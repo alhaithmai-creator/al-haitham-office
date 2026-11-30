@@ -3,10 +3,24 @@ const isGeminiKey=()=>String(process.env.AI_API_KEY||'').startsWith('AIza');
 const baseUrl=()=> (process.env.AI_BASE_URL||(isGeminiKey()?'https://generativelanguage.googleapis.com/v1beta/openai':'https://api.openai.com/v1')).replace(/\/$/,'');
 const defaultModel=()=>process.env.AI_MODEL||(isGeminiKey()?'gemini-flash-latest':'gpt-4.1-mini');
 export function aiReady(){return Boolean(process.env.AI_API_KEY);}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const RETRYABLE=new Set([429,500,502,503,504]);
+const modelChain=(first)=>{const extra=String(process.env.AI_FALLBACK_MODELS??(isGeminiKey()?'gemini-2.5-flash-lite,gemini-flash-latest':'')).split(',').map(x=>x.trim()).filter(Boolean);return [...new Set([first||defaultModel(),...extra])];};
+async function callOnce(messages,model,temperature){
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),Number(process.env.AI_TIMEOUT_MS||90000));
+ try{const res=await fetch(baseUrl()+'/chat/completions',{method:'POST',headers:{'Authorization':`Bearer ${process.env.AI_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({model,messages,temperature}),signal:controller.signal});const data=await res.json().catch(()=>({}));if(!res.ok){const err=new Error((Array.isArray(data)?data[0]?.error?.message:data.error?.message)||`AI provider returned ${res.status} (${baseUrl()} / ${model})`);err.status=res.status;throw err;}return data.choices?.[0]?.message?.content||'لم يصل محتوى من النموذج.';}finally{clearTimeout(timer);}
+}
 export async function askModel(messages,{model,temperature=0.35}={}){
  if(!aiReady()) throw new Error('لم يتم ربط مزود الذكاء الاصطناعي بعد. أضف AI_API_KEY وAI_MODEL في متغيرات Railway.');
- const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),Number(process.env.AI_TIMEOUT_MS||90000));
- try{const res=await fetch(baseUrl()+'/chat/completions',{method:'POST',headers:{'Authorization':`Bearer ${process.env.AI_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({model:model||defaultModel(),messages,temperature}),signal:controller.signal});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error((Array.isArray(data)?data[0]?.error?.message:data.error?.message)||`AI provider returned ${res.status} (${baseUrl()} / ${defaultModel()})`);return data.choices?.[0]?.message?.content||'لم يصل محتوى من النموذج.';}finally{clearTimeout(timer);}
+ const delays=[0,1500,4000];let lastError;
+ for(const m of modelChain(model)){
+  for(const delay of delays){
+   if(delay)await sleep(delay);
+   try{return await callOnce(messages,m,temperature);}
+   catch(e){lastError=e;const transient=RETRYABLE.has(e.status)||e.name==='AbortError'||e.name==='TypeError';if(!transient)throw e;if(e.name==='AbortError')break;}
+  }
+ }
+ throw new Error('خدمة الذكاء الاصطناعي مزدحمة حاليًا. أعد المحاولة بعد دقيقة. '+(lastError?.message?`(${lastError.message})`:''));
 }
 function terms(value){return String(value||'').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(x=>x.length>2);}
 export function rankKnowledgeEntries(entries,query='',limit=8){const q=terms(query);if(!q.length)return entries.slice(0,limit).map(x=>({...x,score:0}));return entries.map(x=>{const hay=terms(x.title+' '+x.content);let score=0;for(const t of q){const count=hay.filter(w=>w===t).length;if(count)score+=1+Math.min(count-1,3)*.25;}if(x.kind==='memory')score*=1.15;return {...x,score};}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||String(b.at).localeCompare(String(a.at))).slice(0,limit);}
