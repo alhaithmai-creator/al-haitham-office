@@ -1,10 +1,12 @@
 import {EMPLOYEES,db,id,persist,audit} from './core.js';
-const baseUrl=()=> (process.env.AI_BASE_URL||'https://api.openai.com/v1').replace(/\/$/,'');
+const isGeminiKey=()=>String(process.env.AI_API_KEY||'').startsWith('AIza');
+const baseUrl=()=> (process.env.AI_BASE_URL||(isGeminiKey()?'https://generativelanguage.googleapis.com/v1beta/openai':'https://api.openai.com/v1')).replace(/\/$/,'');
+const defaultModel=()=>process.env.AI_MODEL||(isGeminiKey()?'gemini-flash-latest':'gpt-4.1-mini');
 export function aiReady(){return Boolean(process.env.AI_API_KEY);}
 export async function askModel(messages,{model,temperature=0.35}={}){
  if(!aiReady()) throw new Error('لم يتم ربط مزود الذكاء الاصطناعي بعد. أضف AI_API_KEY وAI_MODEL في متغيرات Railway.');
  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),Number(process.env.AI_TIMEOUT_MS||90000));
- try{const res=await fetch(baseUrl()+'/chat/completions',{method:'POST',headers:{'Authorization':`Bearer ${process.env.AI_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({model:model||process.env.AI_MODEL||'gpt-4.1-mini',messages,temperature}),signal:controller.signal});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.error?.message||`AI provider returned ${res.status}`);return data.choices?.[0]?.message?.content||'لم يصل محتوى من النموذج.';}finally{clearTimeout(timer);}
+ try{const res=await fetch(baseUrl()+'/chat/completions',{method:'POST',headers:{'Authorization':`Bearer ${process.env.AI_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({model:model||defaultModel(),messages,temperature}),signal:controller.signal});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error((Array.isArray(data)?data[0]?.error?.message:data.error?.message)||`AI provider returned ${res.status} (${baseUrl()} / ${defaultModel()})`);return data.choices?.[0]?.message?.content||'لم يصل محتوى من النموذج.';}finally{clearTimeout(timer);}
 }
 function terms(value){return String(value||'').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(x=>x.length>2);}
 export function rankKnowledgeEntries(entries,query='',limit=8){const q=terms(query);if(!q.length)return entries.slice(0,limit).map(x=>({...x,score:0}));return entries.map(x=>{const hay=terms(x.title+' '+x.content);let score=0;for(const t of q){const count=hay.filter(w=>w===t).length;if(count)score+=1+Math.min(count-1,3)*.25;}if(x.kind==='memory')score*=1.15;return {...x,score};}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||String(b.at).localeCompare(String(a.at))).slice(0,limit);}
