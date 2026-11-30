@@ -1,26 +1,53 @@
 import {EMPLOYEES,db,id,persist,audit} from './core.js';
 const isGeminiKey=()=>String(process.env.AI_API_KEY||'').startsWith('AIza');
-const baseUrl=()=> (process.env.AI_BASE_URL||(isGeminiKey()?'https://generativelanguage.googleapis.com/v1beta/openai':'https://api.openai.com/v1')).replace(/\/$/,'');
-const defaultModel=()=>process.env.AI_MODEL||(isGeminiKey()?'gemini-flash-latest':'gpt-4.1-mini');
-export function aiReady(){return Boolean(process.env.AI_API_KEY);}
+const GEMINI_URL='https://generativelanguage.googleapis.com/v1beta/openai';
+const list=v=>String(v||'').split(',').map(x=>x.trim()).filter(Boolean);
+// Builds the ordered provider pool from environment variables. Order = priority.
+export function providerPool(first){
+ const pool=[];
+ if(process.env.AI_API_KEY){
+  const base=(process.env.AI_BASE_URL||(isGeminiKey()?GEMINI_URL:'https://api.openai.com/v1')).replace(/\/$/,'');
+  const main=first||process.env.AI_MODEL||(isGeminiKey()?'gemini-flash-latest':'gpt-4.1-mini');
+  const extra=list(process.env.AI_FALLBACK_MODELS??(isGeminiKey()?'gemini-2.5-flash-lite,gemini-flash-latest':''));
+  for(const m of new Set([main,...extra]))pool.push({name:isGeminiKey()?'Gemini':'Main',base,key:process.env.AI_API_KEY,model:m});
+ }
+ if(process.env.GROQ_API_KEY)for(const m of list(process.env.GROQ_MODEL||'llama-3.3-70b-versatile'))pool.push({name:'Groq',base:'https://api.groq.com/openai/v1',key:process.env.GROQ_API_KEY,model:m});
+ if(process.env.OPENROUTER_API_KEY)for(const m of list(process.env.OPENROUTER_MODEL||'meta-llama/llama-3.3-70b-instruct:free'))pool.push({name:'OpenRouter',base:'https://openrouter.ai/api/v1',key:process.env.OPENROUTER_API_KEY,model:m});
+ if(process.env.EXTRA_AI_BASE_URL&&process.env.EXTRA_AI_API_KEY&&process.env.EXTRA_AI_MODEL)for(const m of list(process.env.EXTRA_AI_MODEL))pool.push({name:'Extra',base:process.env.EXTRA_AI_BASE_URL.replace(/\/$/,''),key:process.env.EXTRA_AI_API_KEY,model:m});
+ return pool;
+}
+export const providerNames=()=>[...new Set(providerPool().map(x=>x.name))];
+export function aiReady(){return providerPool().length>0;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const RETRYABLE=new Set([429,500,502,503,504]);
-const modelChain=(first)=>{const extra=String(process.env.AI_FALLBACK_MODELS??(isGeminiKey()?'gemini-2.5-flash-lite,gemini-flash-latest':'')).split(',').map(x=>x.trim()).filter(Boolean);return [...new Set([first||defaultModel(),...extra])];};
-async function callOnce(messages,model,temperature){
- const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),Number(process.env.AI_TIMEOUT_MS||90000));
- try{const res=await fetch(baseUrl()+'/chat/completions',{method:'POST',headers:{'Authorization':`Bearer ${process.env.AI_API_KEY}`,'Content-Type':'application/json'},body:JSON.stringify({model,messages,temperature}),signal:controller.signal});const data=await res.json().catch(()=>({}));if(!res.ok){const err=new Error((Array.isArray(data)?data[0]?.error?.message:data.error?.message)||`AI provider returned ${res.status} (${baseUrl()} / ${model})`);err.status=res.status;throw err;}return data.choices?.[0]?.message?.content||'لم يصل محتوى من النموذج.';}finally{clearTimeout(timer);}
+// Circuit breaker: a provider/model that just failed is skipped for a short time so the next request is answered fast.
+const cooldown=new Map();
+const keyOf=e=>`${e.base}|${e.model}`;
+const isCooling=e=>(cooldown.get(keyOf(e))||0)>Date.now();
+const cool=(e,status)=>cooldown.set(keyOf(e),Date.now()+(status===429?60000:status===503?30000:20000));
+async function callOnce(entry,messages,temperature){
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),Number(process.env.AI_TIMEOUT_MS||60000));
+ try{
+  const res=await fetch(entry.base+'/chat/completions',{method:'POST',headers:{'Authorization':`Bearer ${entry.key}`,'Content-Type':'application/json'},body:JSON.stringify({model:entry.model,messages,temperature}),signal:controller.signal});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok){const err=new Error((Array.isArray(data)?data[0]?.error?.message:data.error?.message)||`HTTP ${res.status}`);err.status=res.status;throw err;}
+  const text=data.choices?.[0]?.message?.content;
+  if(!text)throw Object.assign(new Error('empty response'),{status:502});
+  return text;
+ }finally{clearTimeout(timer);}
 }
 export async function askModel(messages,{model,temperature=0.35}={}){
- if(!aiReady()) throw new Error('لم يتم ربط مزود الذكاء الاصطناعي بعد. أضف AI_API_KEY وAI_MODEL في متغيرات Railway.');
- const delays=[0,1500,4000];let lastError;
- for(const m of modelChain(model)){
-  for(const delay of delays){
-   if(delay)await sleep(delay);
-   try{return await callOnce(messages,m,temperature);}
-   catch(e){lastError=e;const transient=RETRYABLE.has(e.status)||e.name==='AbortError'||e.name==='TypeError';if(!transient)throw e;if(e.name==='AbortError')break;}
+ const pool=providerPool(model);
+ if(!pool.length) throw new Error('لم يتم ربط مزود الذكاء الاصطناعي بعد. أضف AI_API_KEY في متغيرات Railway.');
+ const failures=[];
+ for(let round=0;round<2;round++){
+  if(round)await sleep(2000);
+  const ready=pool.filter(e=>round||!isCooling(e));
+  for(const entry of (ready.length?ready:pool)){
+   try{const out=await callOnce(entry,messages,temperature);cooldown.delete(keyOf(entry));return out;}
+   catch(e){cool(entry,e.status);failures.push(`${entry.name}/${entry.model}: ${e.status||e.name} ${String(e.message).slice(0,80)}`);}
   }
  }
- throw new Error('خدمة الذكاء الاصطناعي مزدحمة حاليًا. أعد المحاولة بعد دقيقة. '+(lastError?.message?`(${lastError.message})`:''));
+ throw new Error('تعذّر الوصول إلى مزودي الذكاء الاصطناعي حاليًا. أعد المحاولة بعد لحظات. ('+failures.slice(-4).join(' | ')+')');
 }
 function terms(value){return String(value||'').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(x=>x.length>2);}
 export function rankKnowledgeEntries(entries,query='',limit=8){const q=terms(query);if(!q.length)return entries.slice(0,limit).map(x=>({...x,score:0}));return entries.map(x=>{const hay=terms(x.title+' '+x.content);let score=0;for(const t of q){const count=hay.filter(w=>w===t).length;if(count)score+=1+Math.min(count-1,3)*.25;}if(x.kind==='memory')score*=1.15;return {...x,score};}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||String(b.at).localeCompare(String(a.at))).slice(0,limit);}
