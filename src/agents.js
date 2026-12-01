@@ -35,6 +35,24 @@ async function callOnce(entry,messages,temperature){
   return text;
  }finally{clearTimeout(timer);}
 }
+// Provider model names change often. If a provider says the model is gone (404), ask the provider which models
+// this key can really use, pick the best chat model, remember it and retry. No manual renaming needed.
+const discovered=new Map();
+const PREFER=[/gpt-oss-120b/i,/llama-3\.3-70b/i,/llama-4/i,/gpt-oss-20b/i,/qwen.*(235|72|32)b/i,/deepseek/i,/gemma.*(27|12)b/i,/mistral/i,/llama-3\.1-8b/i];
+const SKIP=/whisper|tts|speech|guard|embed|moderation|orpheus|playai|vision|image|audio|rerank|safeguard/i;
+async function discoverModel(entry){
+ const hit=discovered.get(entry.base);if(hit&&hit.until>Date.now())return hit.model;
+ try{
+  const res=await fetch(entry.base+'/models',{headers:{'Authorization':`Bearer ${entry.key}`},signal:AbortSignal.timeout(10000)});
+  const data=await res.json().catch(()=>({}));
+  let ids=(data.data||[]).filter(m=>m&&m.id&&(m.active!==false)).filter(m=>!entry.base.includes('openrouter')||(m.id.endsWith(':free')&&String(m.pricing?.prompt)==='0')).map(m=>m.id).filter(id=>!SKIP.test(id));
+  const rank=id=>{const i=PREFER.findIndex(r=>r.test(id));return i<0?99:i;};
+  ids.sort((a,b)=>rank(a)-rank(b));
+  const model=ids[0]||null;
+  discovered.set(entry.base,{model,until:Date.now()+(model?3600000:120000)});
+  return model;
+ }catch{discovered.set(entry.base,{model:null,until:Date.now()+120000});return null;}
+}
 export async function askModel(messages,{model,temperature=0.35}={}){
  const pool=providerPool(model);
  if(!pool.length) throw new Error('لم يتم ربط مزود الذكاء الاصطناعي بعد. أضف AI_API_KEY في متغيرات Railway.');
@@ -43,11 +61,38 @@ export async function askModel(messages,{model,temperature=0.35}={}){
   if(round)await sleep(2000);
   const ready=pool.filter(e=>round||!isCooling(e));
   for(const entry of (ready.length?ready:pool)){
-   try{const out=await callOnce(entry,messages,temperature);cooldown.delete(keyOf(entry));return out;}
-   catch(e){cool(entry,e.status);failures.push(`${entry.name}/${entry.model}: ${e.status||e.name} ${String(e.message).slice(0,80)}`);}
+   const known=discovered.get(entry.base);
+   const first=(known?.model&&entry.name!=='Main'&&entry.name!=='Gemini')?{...entry,model:known.model}:entry;
+   try{const out=await callOnce(first,messages,temperature);cooldown.delete(keyOf(entry));return out;}
+   catch(e){
+    if((e.status===404||e.status===400)&&entry.name!=='Main'&&entry.name!=='Gemini'){
+     const alt=await discoverModel(entry);
+     if(alt&&alt!==first.model){try{const out=await callOnce({...entry,model:alt},messages,temperature);cooldown.delete(keyOf(entry));return out;}catch(e2){e=e2;}}
+    }
+    cool(entry,e.status);failures.push(`${entry.name}/${entry.model}: ${e.status||e.name} ${String(e.message).slice(0,80)}`);
+   }
   }
  }
  throw new Error('تعذّر الوصول إلى مزودي الذكاء الاصطناعي حاليًا. أعد المحاولة بعد لحظات. ('+failures.slice(-4).join(' | ')+')');
+}
+let diagCache={at:0,data:null};
+export async function testProviders(){
+ if(diagCache.data&&Date.now()-diagCache.at<60000)return diagCache.data;
+ const seen=new Set();const entries=providerPool().filter(e=>{const k=keyOf(e);if(seen.has(k))return false;seen.add(k);return true;}).slice(0,8);
+ const data=await Promise.all(entries.map(async entry=>{
+  const t=Date.now();const msgs=[{role:'user',content:'قل كلمة واحدة: مرحبا'}];
+  const rec=(ok,model,e)=>({provider:entry.name,model,ok,status:ok?200:(e?.status||e?.name||'error'),message:ok?'يعمل':String(e?.message||'').slice(0,160),ms:Date.now()-t});
+  try{await callOnce(entry,msgs,0);return rec(true,entry.model);}
+  catch(e){
+   if((e.status===404||e.status===400)&&entry.name!=='Main'&&entry.name!=='Gemini'){
+    const alt=await discoverModel(entry);
+    if(alt){try{await callOnce({...entry,model:alt},msgs,0);return {...rec(true,alt),message:`يعمل بعد اكتشاف النموذج تلقائيًا (بدل ${entry.model})`};}catch(e2){return rec(false,alt,e2);}}
+    return rec(false,entry.model,e);
+   }
+   return rec(false,entry.model,e);
+  }
+ }));
+ diagCache={at:Date.now(),data};return data;
 }
 function terms(value){return String(value||'').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu,' ').split(/\s+/).filter(x=>x.length>2);}
 export function rankKnowledgeEntries(entries,query='',limit=8){const q=terms(query);if(!q.length)return entries.slice(0,limit).map(x=>({...x,score:0}));return entries.map(x=>{const hay=terms(x.title+' '+x.content);let score=0;for(const t of q){const count=hay.filter(w=>w===t).length;if(count)score+=1+Math.min(count-1,3)*.25;}if(x.kind==='memory')score*=1.15;return {...x,score};}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||String(b.at).localeCompare(String(a.at))).slice(0,limit);}
