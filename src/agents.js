@@ -24,7 +24,7 @@ const cooldown=new Map();
 const keyOf=e=>`${e.base}|${e.model}`;
 const isCooling=e=>(cooldown.get(keyOf(e))||0)>Date.now();
 const cool=(e,status)=>cooldown.set(keyOf(e),Date.now()+(status===429?60000:status===503?30000:20000));
-async function callOnce(entry,messages,temperature){
+async function rawCall(entry,messages,temperature){
  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),Number(process.env.AI_TIMEOUT_MS||60000));
  try{
   const res=await fetch(entry.base+'/chat/completions',{method:'POST',headers:{'Authorization':`Bearer ${entry.key}`,'Content-Type':'application/json'},body:JSON.stringify({model:entry.model,messages,temperature}),signal:controller.signal});
@@ -34,6 +34,11 @@ async function callOnce(entry,messages,temperature){
   if(!text)throw Object.assign(new Error('empty response'),{status:502});
   return text;
  }finally{clearTimeout(timer);}
+}
+async function callOnce(entry,messages,temperature){
+ const t0=Date.now(),inChars=messages.reduce((s,m)=>s+String(m.content||'').length,0),meta=callContext.getStore()||{};
+ try{const out=await rawCall(entry,messages,temperature);if(hooks.onCall)hooks.onCall({...meta,provider:entry.name,model:entry.model,ok:true,status:200,ms:Date.now()-t0,inChars,outChars:out.length});return out;}
+ catch(e){if(hooks.onCall)hooks.onCall({...meta,provider:entry.name,model:entry.model,ok:false,status:e.status||e.name,message:String(e.message).slice(0,160),ms:Date.now()-t0,inChars,outChars:0});throw e;}
 }
 // Provider model names change often. If a provider says the model is gone (404), ask the provider which models
 // this key can really use, pick the best chat model, remember it and retry. No manual renaming needed.
@@ -112,8 +117,10 @@ export async function planTasksFromCEO(request,createdBy='owner'){
 }
 
 export async function createTask({title,description,employeeId,createdBy='owner',needsApproval=false,projectId=null}){const employee=EMPLOYEES.find(e=>e.id===employeeId);if(!employee)throw new Error('اختر موظفًا صحيحًا');const task={id:id(),title,description,employeeId,employeeName:employee.name,projectId:projectId||null,status:'queued',createdBy,needsApproval,result:null,error:null,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};db().tasks.unshift(task);audit(createdBy,'task.created',task.id,{employeeId,title});await persist();return task;}
-export const hooks={afterTask:null};
-export async function runTask(taskId){const task=db().tasks.find(t=>t.id===taskId);if(!task)throw new Error('المهمة غير موجودة');if(task.status==='running')throw new Error('المهمة قيد التنفيذ');task.status='running';task.runRequested=false;delete task.finishedAt;task.startedAt=new Date().toISOString();task.updatedAt=new Date().toISOString();await persist();try{task.result=await employeeWork(task.employeeId,`${task.title}\n\n${task.description}`);if(hooks.afterTask)await hooks.afterTask(task);task.status=task.needsApproval?'awaiting_approval':'completed';task.finishedAt=new Date().toISOString();task.updatedAt=new Date().toISOString();audit('agent','task.completed',task.id,{status:task.status});}catch(e){task.status='failed';task.error=e.message;task.finishedAt=new Date().toISOString();task.updatedAt=new Date().toISOString();audit('agent','task.failed',task.id,{error:e.message});}await persist();return task;}
+import {AsyncLocalStorage} from 'node:async_hooks';
+export const callContext=new AsyncLocalStorage();
+export const hooks={afterTask:null,onCall:null};
+export async function runTask(taskId){const task=db().tasks.find(t=>t.id===taskId);if(!task)throw new Error('المهمة غير موجودة');if(task.status==='running')throw new Error('المهمة قيد التنفيذ');task.status='running';task.runRequested=false;delete task.finishedAt;task.startedAt=new Date().toISOString();task.updatedAt=new Date().toISOString();await persist();try{task.result=await callContext.run({employeeId:task.employeeId,taskId:task.id,kind:task.source==='schedule'?'schedule':'task'},()=>employeeWork(task.employeeId,`${task.title}\n\n${task.description}`));if(hooks.afterTask)await hooks.afterTask(task);task.status=task.needsApproval?'awaiting_approval':'completed';task.finishedAt=new Date().toISOString();task.updatedAt=new Date().toISOString();audit('agent','task.completed',task.id,{status:task.status});}catch(e){task.status='failed';task.error=e.message;task.finishedAt=new Date().toISOString();task.updatedAt=new Date().toISOString();audit('agent','task.failed',task.id,{error:e.message});}await persist();return task;}
 
 export async function processNextQueuedTask(){
  const task=db().tasks.find(t=>t.status==='queued'&&t.runRequested===true);

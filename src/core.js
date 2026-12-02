@@ -43,5 +43,6 @@ export const db=()=>state;
 export function hashPassword(password,salt){return crypto.scryptSync(String(password),salt,64).toString('hex');}
 export function verifyPassword(password,user){const a=Buffer.from(hashPassword(password,user.salt),'hex'),b=Buffer.from(user.passwordHash,'hex');return a.length===b.length&&crypto.timingSafeEqual(a,b);}
 export function id(){return crypto.randomUUID();}
-export function audit(actor,action,entity,details={}){state.audit.unshift({id:id(),actor,action,entity,details,at:new Date().toISOString()});state.audit=state.audit.slice(0,1000);}
+export const auditListeners=[];
+export function audit(actor,action,entity,details={}){const entry={id:id(),actor,action,entity,details,at:new Date().toISOString()};state.audit.unshift(entry);state.audit=state.audit.slice(0,1000);for(const fn of auditListeners){try{fn(entry);}catch{}}}
 export function publicUser(u){return {id:u.id,name:u.name,email:u.email,role:u.role,createdAt:u.createdAt};}

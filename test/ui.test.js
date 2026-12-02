@@ -20,7 +20,7 @@ test('task assignment modal prevents duplicate submissions and shows a saving st
 });
 
 test('service worker cache key is bumped for the new interface release', () => {
-  assert.match(sw, /haitham-office-v0-11-0/);
+  assert.match(sw, /haitham-office-v0-12-0/);
 });
 
 test('task queue UI displays persisted queued state and retries failures',()=>{assert.match(app,/في طابور التنفيذ/);assert.match(app,/إعادة المحاولة/);assert.match(app,/setInterval/);});

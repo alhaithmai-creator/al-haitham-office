@@ -15,3 +15,9 @@ Backup restore validates the snapshot shape and requires a typed confirmation. I
 - `src/live.js`: live office state. Every state comes from a real task or meeting record.
 - `public/app.js`: new pages (meetings, clients, quotes, services, schedules) and a dependency-free WebGL 3D office (labels, picking, camera controls, mobile auto-fit).
 - Tests: `node --test` (36 unit/API tests). Browser flows were exercised with headless Chromium against the real server.
+
+## v0.12 additions
+- `src/ops.js`: notifications driven by real audit events (with per-type preferences and an unread badge), AI usage tracking (calls, failures, characters per provider / employee / kind, daily alert), and performance metrics computed only from task and meeting records. The CEO review is refused when data is too thin.
+- `core.audit()` now supports listeners; `agents.askModel` reports every provider call through `hooks.onCall` and carries the employee/task context via `AsyncLocalStorage`.
+- Not included on purpose: on-time metrics (no task deadlines exist yet) and a per-employee tool-permission matrix (there is nothing to enforce it against until real external tools are connected).
+- Environment: `AI_DAILY_CALL_ALERT` (default 150), `SCHEDULE_DAILY_CAP` (default 6), `TZ_OFFSET_MIN` (default 180).

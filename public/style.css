@@ -116,3 +116,8 @@ body.modal-open{overflow:hidden}
 .gl-hud{position:absolute;bottom:10px;inset-inline-start:10px;display:flex;gap:6px;flex-wrap:wrap}
 .gl-hud button{background:#0b1626e6;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:7px 11px;font:inherit;font-size:12px;cursor:pointer}
 @media(max-width:520px){.gl-label{padding:1px 6px}.gl-label b{font-size:11px}.gl-label small{display:none}.gl-hud button{padding:6px 9px;font-size:11px}}
+.notif.unread{border-color:var(--gold);background:linear-gradient(160deg,#2a24121a,transparent)}
+.bars{display:flex;gap:10px;align-items:flex-end;height:130px;padding-top:8px}
+.bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;position:relative}
+.bar i{display:block;width:70%;min-height:3px;background:var(--gold);border-radius:6px 6px 0 0}
+.bar span{font-size:12px}.bar small{font-size:10px;color:var(--muted)}

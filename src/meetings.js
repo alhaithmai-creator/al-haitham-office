@@ -1,7 +1,8 @@
 // Real internal meetings: each participant gives a model-backed contribution (seeing earlier ones),
 // the CEO writes minutes + decisions + action items, minutes are archived, and action items become tasks.
 import {db,persist,id,audit,EMPLOYEES} from './core.js';
-import {askModel,createTask} from './agents.js';
+import {askModel,createTask,callContext} from './agents.js';
+const ask=(meta,...args)=>callContext.run(meta,()=>askModel(...args));
 
 const COMPANY='شركة AL HAITHAM AI GROUP تعمل في نشاطين: (1) الحلول التقنية والذكاء الاصطناعي، (2) الإعلان والتسويق الرقمي وصناعة المحتوى. الميزانية الحالية صفر وكل الأدوات مجانية، والمالك هو صاحب القرار النهائي.';
 const emp=i=>EMPLOYEES.find(e=>e.id===i);
@@ -45,7 +46,7 @@ export async function runMeeting(meetingId){
    const e=emp(pid);m.contributions=m.contributions.filter(c=>c.employeeId!==pid);
    const before=m.contributions.filter(c=>c.status==='done').map(c=>`- ${c.name}: ${c.text}`).join('\n')||'لا مداخلات سابقة بعد.';
    try{
-    const text=await askModel([{role:'system',content:`${COMPANY}\nأنت ${e.name}، ${e.title}. تخصصك: ${e.specialty}. أنت مشارك في اجتماع داخلي. قدّم مداخلة لا تزيد عن 120 كلمة بالعربية: (1) رأيك من منظور تخصصك، (2) أي اعتراض أو مخاطرة، (3) توصية واحدة محددة. لا تخترع أرقامًا أو أسعارًا أو بيانات سوق، ووسم الافتراضات بكلمة (افتراض). لا تدّعِ استخدام أدوات أو الإنترنت.`},{role:'user',content:`موضوع الاجتماع: ${m.title}\nجدول الأعمال:\n${m.agenda}\n\nمداخلات زملائك حتى الآن:\n${before}`}]);
+    const text=await ask({employeeId:pid,meetingId:m.id,kind:'meeting'},[{role:'system',content:`${COMPANY}\nأنت ${e.name}، ${e.title}. تخصصك: ${e.specialty}. أنت مشارك في اجتماع داخلي. قدّم مداخلة لا تزيد عن 120 كلمة بالعربية: (1) رأيك من منظور تخصصك، (2) أي اعتراض أو مخاطرة، (3) توصية واحدة محددة. لا تخترع أرقامًا أو أسعارًا أو بيانات سوق، ووسم الافتراضات بكلمة (افتراض). لا تدّعِ استخدام أدوات أو الإنترنت.`},{role:'user',content:`موضوع الاجتماع: ${m.title}\nجدول الأعمال:\n${m.agenda}\n\nمداخلات زملائك حتى الآن:\n${before}`}]);
     m.contributions.push({employeeId:pid,name:e.name,status:'done',text:String(text).trim(),at:iso()});
    }catch(err){m.contributions.push({employeeId:pid,name:e.name,status:'failed',error:String(err.message).slice(0,200),at:iso()});}
    await persist();
@@ -53,7 +54,7 @@ export async function runMeeting(meetingId){
   const done=m.contributions.filter(c=>c.status==='done');
   if(!done.length)throw new Error('لم تنجح أي مداخلة من المشاركين، تحقق من مزودي الذكاء الاصطناعي ثم أعد المحاولة.');
   const roster=EMPLOYEES.map(x=>`${x.id}=${x.name}(${x.role})`).join('، ');
-  const raw=await askModel([{role:'system',content:`${COMPANY}\nأنت محمد، المدير التنفيذي ورئيس هذا الاجتماع. اكتب محضرًا أمينًا اعتمادًا على المداخلات فقط. أعد JSON صالحًا فقط بهذا الشكل: {"minutes":"محضر منظم لا يزيد عن 250 كلمة","decisions":[{"text":"قرار ظهر فعلًا من النقاش","needsOwnerApproval":true}],"actionItems":[{"title":"عنوان قصير","description":"تعليمات تنفيذ","employeeId":"معرّف من القائمة"}]}. القائمة: ${roster}. لا تخترع قرارات أو اتفاقًا لم يظهر في المداخلات؛ إن لم يحصل اتفاق فاذكر ذلك في المحضر واترك القرارات فارغة. من 0 إلى 4 مهام فقط. أي قرار مالي أو تعاقدي أو نشر خارجي يحتاج اعتماد المالك.`},{role:'user',content:`الموضوع: ${m.title}\nجدول الأعمال: ${m.agenda}\n\nالمداخلات:\n${done.map(c=>`### ${c.name}\n${c.text}`).join('\n\n')}`}],{temperature:0.2});
+  const raw=await ask({employeeId:'ceo',meetingId:m.id,kind:'meeting'},[{role:'system',content:`${COMPANY}\nأنت محمد، المدير التنفيذي ورئيس هذا الاجتماع. اكتب محضرًا أمينًا اعتمادًا على المداخلات فقط. أعد JSON صالحًا فقط بهذا الشكل: {"minutes":"محضر منظم لا يزيد عن 250 كلمة","decisions":[{"text":"قرار ظهر فعلًا من النقاش","needsOwnerApproval":true}],"actionItems":[{"title":"عنوان قصير","description":"تعليمات تنفيذ","employeeId":"معرّف من القائمة"}]}. القائمة: ${roster}. لا تخترع قرارات أو اتفاقًا لم يظهر في المداخلات؛ إن لم يحصل اتفاق فاذكر ذلك في المحضر واترك القرارات فارغة. من 0 إلى 4 مهام فقط. أي قرار مالي أو تعاقدي أو نشر خارجي يحتاج اعتماد المالك.`},{role:'user',content:`الموضوع: ${m.title}\nجدول الأعمال: ${m.agenda}\n\nالمداخلات:\n${done.map(c=>`### ${c.name}\n${c.text}`).join('\n\n')}`}],{temperature:0.2});
   const j=parseJson(raw);
   if(j&&typeof j==='object'){
    m.minutes=String(j.minutes||'').slice(0,4000)||'لم يُنتج محضر.';
