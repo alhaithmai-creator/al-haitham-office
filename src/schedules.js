@@ -2,6 +2,8 @@
 // save a dated deliverable to the shared documents library, and hand it to colleagues.
 import {db,persist,id,audit,EMPLOYEES} from './core.js';
 import {createTask,hooks} from './agents.js';
+import {profileBrief} from './profiles.js';
+import {snapshotFor} from './snapshots.js';
 
 const offsetMin=()=>Number(process.env.TZ_OFFSET_MIN??180); // Saudi Arabia = UTC+3
 const dailyCap=()=>Number(process.env.SCHEDULE_DAILY_CAP||6);
@@ -17,6 +19,18 @@ export const TEMPLATES=[
   instructions:'اقرأ تقرير البحث الأخير المرفق، وحدد 3 فئات عملاء محتملين يناسبهم أحد خدمات الشركة. اذكر لكل فئة المشكلة الشائعة والخدمة المناسبة وصياغة رسالة تواصل قصيرة بالعربية يرسلها المالك بنفسه. لا تذكر أسماء شركات حقيقية ولا أرقام هواتف؛ المالك هو من يجد الأسماء الفعلية.'}
 ];
 
+const T=(key,employeeId,title,weekday,hour,minute,readsFrom,folder,deliverableTitle,instructions,extra={})=>({key,employeeId,title,frequency:'weekly',weekday,hour,minute,readsFrom,folder,deliverableTitle,instructions,auto:true,publicFacing:false,snapshot:null,...extra});
+for(const t of TEMPLATES)Object.assign(t,{auto:true,publicFacing:['reem-weekly-content','mona-weekly-prospects'].includes(t.key),snapshot:null});
+TEMPLATES.push(
+ T('omar-weekly-tech','omar','المراجعة التقنية الأسبوعية',0,10,30,['yousef-weekly-market'],'الهندسة والتقنية','المراجعة التقنية الأسبوعية','راجع الخدمات التقنية المعتمدة للشركة (المواقع، تطبيقات الويب، الأنظمة، النماذج الأولية، حلول الذكاء الاصطناعي، الأتمتة) في ضوء تقرير البحث الأخير المرفق. لكل خدمة حدد: ما يمكن للفريق إنتاجه فعلًا كنص أو كود بأدوات مجانية، وما يحتاج إنسانًا (حساب، رفع، نشر)، وأكبر مخاطرة. ثم قدّم 3 توصيات تقنية عملية لهذا الأسبوع.'),
+ T('adam-weekly-video','adam','سيناريو الفيديو الأسبوعي',1,11,0,['reem-weekly-content'],'الفيديو','سيناريو الفيديو الأسبوعي','اقرأ خطة المحتوى الأخيرة المرفقة واختر منها فكرة واحدة، ثم اكتب سيناريو فيديو قصير (أقل من دقيقتين) بالعربية: المشاهد، التعليق الصوتي، قائمة اللقطات، ومدة تقديرية موسومة (افتراض). المخرج نص ومخطط فقط ولا تدّعِ إنتاج فيديو فعلي.',{publicFacing:true}),
+ T('karim-weekly-ads','karim','مسودات الإعلانات الأسبوعية',1,11,30,['reem-weekly-content','yousef-weekly-market'],'الإعلانات','مسودات الإعلانات الأسبوعية','اعتمادًا على خطة المحتوى وتقرير البحث المرفقين، اكتب مسودتين إعلانيتين بالعربية لخدمتين معتمدتين. لكل مسودة: النص، الجمهور المقترح، الهدف، وملاحظة (افتراض). لا تقترح مبالغ إنفاق؛ اكتب (يحدد المالك). لا تطلق ولا تدير أي حملة.',{publicFacing:true,weekday:2}),
+ T('sara-weekly-product','sara','بطاقة المنتج الأسبوعية',3,9,0,['yousef-weekly-market'],'المنتجات','بطاقة المنتج الأسبوعية','اقترح فكرة منتج رقمي واحد يُباع بنظام الاشتراك أو الترخيص يناسب نشاطي الشركة، اعتمادًا على تقرير البحث الأخير المرفق. اكتب بطاقة منتج: المشكلة، المستخدم، أبرز 5 متطلبات، المخاطر، وسؤالًا واحدًا يتحقق منه المالك. لا وعود بمواعيد أو إيرادات.'),
+ T('khaled-weekly-finance','khaled','الملخص المالي الأسبوعي',3,10,30,[],'المالية','الملخص المالي الأسبوعي','لخّص الوضع المالي التشغيلي اعتمادًا على بيانات النظام الفعلية المرفقة فقط (العروض والفرص التي أدخلها المالك). اعرضها في جدول، ثم اكتب ملاحظات، ثم ما ينقص من بيانات لتقييم أدق. إن لم توجد بيانات فقل ذلك صراحة ولا تقدّر أي رقم.',{snapshot:'finance'}),
+ T('layla-weekly-team','layla','مراجعة الفريق الأسبوعية',4,9,0,[],'الموارد البشرية','مراجعة الفريق الأسبوعية','راجع أداء الفريق اعتمادًا على أرقام النظام المرفقة فقط. لكل ملاحظة اكتب: الملاحظة، دليلها الرقمي، اقتراحك. حدّد أي أوصاف وظيفية تحتاج وضوحًا أكبر. وإن كانت بيانات موظف قليلة فقل إن التقييم غير كافٍ ولا تحكم عليه.',{snapshot:'performance'}),
+ T('noor-weekly-training','noor','خطة التطوير الأسبوعية',4,10,30,['layla-weekly-team'],'التدريب','خطة التطوير الأسبوعية','اقرأ مراجعة الموارد البشرية الأخيرة المرفقة، واقترح خطة تطوير من 3 بنود: المهارة، ولماذا (اربطها بملاحظة موجودة في المراجعة)، وتمرينًا عمليًا من 20 دقيقة بمصادر مجانية فقط.')
+);
+
 // Pure function: next run time (UTC ms) strictly after `from`, for a schedule expressed in local time.
 export function computeNext(s,from=Date.now(),off=offsetMin()){
  const l=new Date(from+off*60000),Y=l.getUTCFullYear(),M=l.getUTCMonth(),D=l.getUTCDate();
@@ -28,15 +42,17 @@ export function computeNext(s,from=Date.now(),off=offsetMin()){
 
 export async function initSchedules(){
  const d=db();d.schedules||=[];
+ for(const t of TEMPLATES){const ex=d.schedules.find(s=>s.key===t.key);if(ex){for(const k of ['auto','publicFacing','snapshot'])if(!(k in ex))ex[k]=t[k];}}
  for(const t of TEMPLATES)if(!d.schedules.some(s=>s.key===t.key))d.schedules.push({id:id(),...t,enabled:false,archived:false,needsApproval:false,nextRunAt:null,lastRunAt:null,lastTaskId:null,createdAt:new Date().toISOString()});
  await persist();
 }
 
 function buildDescription(s){
- const d=db();const parts=[s.instructions,'',RULES];
+ const d=db();const parts=[s.instructions,'',RULES,'',profileBrief(s.employeeId)];
  const own=d.documents.find(x=>x.scheduleKey===s.key);
  parts.push('',own?`عملك السابق (لا تكرره):\n${own.content.slice(0,2500)}`:'لا يوجد عمل سابق لك في هذه المهمة بعد.');
  for(const k of s.readsFrom||[]){const dep=d.documents.find(x=>x.scheduleKey===k);const src=d.schedules.find(x=>x.key===k);parts.push('',dep?`مدخل من زميلك (${src?.deliverableTitle||k})، بتاريخ ${dep.createdAt.slice(0,10)}:\n${dep.content.slice(0,5000)}`:`لم يصل بعد تقرير (${src?.deliverableTitle||k}) من زميلك؛ اذكر أنك تعمل بدونه ولا تختلق محتواه.`);}
+ if(s.snapshot){const data=snapshotFor(s.snapshot);if(data)parts.push('',`بيانات النظام الفعلية (لا تعتمد على غيرها في الأرقام):\n${JSON.stringify(data)}`);}
  return parts.join('\n');
 }
 
@@ -70,7 +86,7 @@ async function saveDeliverable(task){
  const date=new Date().toISOString().slice(0,10),title=`${s.deliverableTitle} — ${date}`;
  const ex=d.documents.find(x=>x.title===title&&x.scheduleKey===s.key);
  if(ex){ex.content=task.result;ex.updatedAt=new Date().toISOString();ex.taskId=task.id;}
- else d.documents.unshift({id:id(),title,content:task.result,category:s.folder||'عام',createdAt:new Date().toISOString(),createdBy:`agent:${s.employeeId}`,employeeId:s.employeeId,scheduleKey:s.key,taskId:task.id,reviewStatus:'pending'});
+ else d.documents.unshift({id:id(),title,content:task.result,category:s.folder||'عام',createdAt:new Date().toISOString(),createdBy:`agent:${s.employeeId}`,employeeId:s.employeeId,scheduleKey:s.key,taskId:task.id,reviewStatus:s.publicFacing?'pending':'internal',publicFacing:Boolean(s.publicFacing)});
  task.deliverableTitle=title;audit(`agent:${s.employeeId}`,'deliverable.saved',s.id,{title});
 }
 hooks.afterTask=saveDeliverable;

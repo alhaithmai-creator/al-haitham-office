@@ -121,3 +121,12 @@ body.modal-open{overflow:hidden}
 .bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;position:relative}
 .bar i{display:block;width:70%;min-height:3px;background:var(--gold);border-radius:6px 6px 0 0}
 .bar span{font-size:12px}.bar small{font-size:10px;color:var(--muted)}
+.autonomy-card.on{border-color:#35d07f;background:linear-gradient(160deg,#0f2a1e55,transparent)}
+.pre{white-space:pre-wrap}
+details.job{border-top:1px solid var(--line);padding:8px 0}details.job summary{cursor:pointer}
+.gl-label .role{color:var(--muted);font-size:10px}
+.gl-label .st{display:flex;align-items:center;gap:4px;justify-content:center}
+.gl-label .st i{display:inline-block;width:7px;height:7px;border-radius:50%}
+.gl-pad{position:absolute;bottom:14px;inset-inline-end:14px;flex-direction:column;align-items:center;gap:6px}
+.gl-pad>div{display:flex;gap:6px}
+.gl-pad button{width:48px;height:48px;border-radius:50%;background:#0b1626e6;color:var(--text);border:1px solid var(--line);font-size:18px;touch-action:none}

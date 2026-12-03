@@ -21,3 +21,12 @@ Backup restore validates the snapshot shape and requires a typed confirmation. I
 - `core.audit()` now supports listeners; `agents.askModel` reports every provider call through `hooks.onCall` and carries the employee/task context via `AsyncLocalStorage`.
 - Not included on purpose: on-time metrics (no task deadlines exist yet) and a per-employee tool-permission matrix (there is nothing to enforce it against until real external tools are connected).
 - Environment: `AI_DAILY_CALL_ALERT` (default 150), `SCHEDULE_DAILY_CAP` (default 6), `TZ_OFFSET_MIN` (default 180).
+
+## v0.13 additions
+- `src/profiles.js`: detailed job profiles for the ten employees, injected into every scheduled task.
+- `src/snapshots.js`: real data snapshots (finance, performance, company) given to employees and to the CEO so reports rest on facts.
+- `src/schedules.js`: ten staggered weekly schedules (one per employee), with hand-offs between colleagues; public-facing outputs wait in the approvals batch, internal ones do not.
+- `src/autonomy.js`: master switch ("run the company"), CEO routine (daily brief, weekly planning, weekly report, monthly report), automatic schedule creation proposed by the CEO within hard limits, circuit breaker after repeated failures, and the weekly approvals batch with a ready-to-publish outbox.
+- `public/app.js`: autonomy page, approvals batch page, schedule creation, and a rebuilt WebGL office: human figures that walk along aisles, sit, type and gesture; first-person walk-through; follow mode; mobile pad.
+- Not implemented: automatic publishing to social platforms (needs connected accounts and API keys), web search for employees (needs a search API key), image/video generation.
+- Tests: `node --test` (48). Browser flows were exercised with headless Chromium against the real server.

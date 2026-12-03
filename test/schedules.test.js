@@ -29,9 +29,9 @@ test('computeNext: weekly Sunday 09:00 Saudi time, strictly in the future',()=>{
 });
 
 test('templates are seeded disabled and re-seeding does not duplicate them',async()=>{
-  assert.equal(core.db().schedules.length,3);
+  assert.equal(core.db().schedules.length,10);
   assert.ok(core.db().schedules.every(s=>s.enabled===false));
-  await sch.initSchedules();assert.equal(core.db().schedules.length,3);
+  await sch.initSchedules();assert.equal(core.db().schedules.length,10);
 });
 
 test('a due schedule starts exactly one task, once, and runs it end to end into a document',async()=>{
@@ -44,7 +44,7 @@ test('a due schedule starts exactly one task, once, and runs it end to end into 
   assert.equal(done.status,'completed');
   const doc=core.db().documents.find(d=>d.scheduleKey==='yousef-weekly-market');
   assert.ok(doc,'deliverable saved');assert.match(doc.title,/^تقرير السوق والمنافسين الأسبوعي — \d{4}-\d{2}-\d{2}$/);
-  assert.equal(doc.reviewStatus,'pending');assert.match(doc.content,/تقرير تجريبي/);
+  assert.equal(doc.reviewStatus,'internal','internal research needs no owner review');assert.match(doc.content,/تقرير تجريبي/);
 });
 
 test('a colleague receives the previous report as input without any manual step',async()=>{
